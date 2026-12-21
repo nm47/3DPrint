@@ -1,0 +1,7 @@
+# Preserve native CAD and machine-generated exports byte for byte.
+*.FCStd binary
+*.3mf binary
+*.stl binary
+*.step binary
+# The offline preview embeds several megabytes of camera frames.
+Camera/Nocturne/Nocturne.html -diff

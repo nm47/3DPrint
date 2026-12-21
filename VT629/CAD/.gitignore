@@ -1,0 +1,6 @@
+# FreeCAD rolling backups
+*.FCBak
+*.FCStd1
+
+# Local source downloads and earlier design studies
+/.local/

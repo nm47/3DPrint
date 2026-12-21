@@ -1,0 +1,271 @@
+"""VT629 • Nocturne USB camera • R1 front-left corner.
+
+Rebuild the mount, cover and cable guide in the R1 reference frame.
+Dimensions are in millimetres. Print the bracket and cable guide flat on their
+backs and the cover face down. The camera connector faces down in service.
+
+Adjust PITCH or PILOT_DIAMETER for a measured board and test print.
+LENS_HEIGHT slides the pair on the upright. A change to the lens barrel length
+alone moves the optical reference, so keep LENS_PROJECTION at its nominal
+value to preserve the tested bracket. Verify clearances after any change.
+Reference layout from Luke's Lab, printables.com/model/305428.
+"""
+from math import cos, sin, radians
+import FreeCAD as App
+import Part
+
+PITCH = 33.50
+PILOT_DIAMETER = 1.70
+PILOT_DEPTH = 5.85
+M5_CLEARANCE = 5.50
+LENS_HEIGHT = 110.0
+LENS_PROJECTION = 21.94
+PCB_THICKNESS = 1.20
+STANDOFF = 4.30
+POST_FACE = 7.80
+CLAMP = 4.80
+POST_FIXINGS = (-34., 32.4)
+PILOTS = [(u * PITCH / 2, v * PITCH / 2) for u in (-1,1) for v in (-1,1)]
+
+V = App.Vector
+X, Y, Z = V(1,0,0), V(0,1,0), V(0,0,1)
+DATUM = V(-195.000187931, 155.8, -209.324136)
+LENS = DATUM + V(-166., -110., LENS_HEIGHT)
+A, B = radians(51.), radians(37.)
+N = V(sin(A)*cos(B), cos(A)*cos(B), -sin(B))
+U = V(cos(A), -sin(A), 0)
+UP = U.cross(N)
+BOARD = LENS - (LENS_PROJECTION + PCB_THICKNESS) * N
+POST = V(-390., 10.000299855, BOARD.z)
+
+def cam(u,v,n=0.):
+    return BOARD + U*u + UP*v + N*n
+
+def foot(x,d,h):
+    return POST + V(x,d,h)
+
+def poly(pts):
+    return Part.makePolygon(pts+[pts[0]])
+
+def prism(pts,vec):
+    return Part.Face(poly(pts)).extrude(vec)
+
+def one(s):
+    s=s.removeSplitter()
+    if len(s.Solids)!=1 or not s.isValid():
+        raise ValueError('Part did not form one valid solid.')
+    return s.Solids[0]
+
+def at(s,point):
+    return min(s.Edges,key=lambda e:e.CenterOfMass.distanceToPoint(point))
+
+def blank():
+    profile=[(-4.85,-42.5),(14.65,-42.5),(18.65,-38.50),(18.65,-28.45),
+             (14.55,-24.35),(19.2,-17.9),(33.75,6.6),(33.75,16.6),(28.,22.35),
+             (16.6,22.35),(8.65,30.3),(8.65,36.7),(4.85,40.5),
+             (-4.85,40.5),(-8.65,36.7),(-8.65,-38.7)]
+    solid=prism([foot(s,0,h) for s,h in profile],Y*55)
+    solid=solid.makeFillet(3.85,[at(solid,foot(s,27.5,h)) for s,h in [(14.55,-24.35),(8.65,30.3)]])
+    flank=[(-3,-52),(POST_FACE,-52),(POST_FACE,-25.5),(34.,-13.8),
+           (47.,-.8),(47.,20.35),(POST_FACE,23.),(POST_FACE,54.),(-3,54.)]
+    margin=prism([foot(-20,d,h) for d,h in flank],X*70)
+    margin=margin.makeFillet(3.25,[at(margin,foot(15,POST_FACE,h)) for h in (-25.5,23.)])
+    crown=[(-8.65,-2),(20.55,-2),(36.0,18.55),(36.,44.45),(3.6,44.45),
+           (-8.65,31.55)]
+    core=one(solid.common(margin).common(prism([foot(s,d,-53) for s,d in crown],Z*106)))
+    return core
+
+def edge_preparation(s):
+    extremes=[(-8.65,POST_FACE,z) for z in (-34.,32.)]
+    extremes.extend([(0,POST_FACE,-42.5),(0,POST_FACE,40.5)])
+    extremes.extend([(x,POST_FACE,z) for x,z in [(-6.75,-40.6),(16.65,-40.5),(-6.75,38.6),(6.75,38.6)]])
+    return s.makeChamfer(1.15,[at(s,foot(*p)) for p in extremes])
+
+def angled_body():
+    core=edge_preparation(blank())
+    # Open the lower shoulder for the lead, keeping the mounting foot flat.
+    bottom=-22.65
+    limit=prism([cam(-90,v,q) for v,q in
+                 [(-95,-110),(95,-110),(95,-STANDOFF),(bottom,-STANDOFF),
+                  (-95,-STANDOFF+.70*(bottom+95))]],U*180)
+    cap=prism([cam(u,v,60) for u,v in
+               [(-21.0,-98),(98,-98),(98,25.1),(-21.,25.1)]],-N*165)
+    # A continuous sloping foot supports a tie below the plug.
+    ramp=prism([foot(-26,d,h) for d,h in [(-4,-60),(20,-60),(20,-47.8),(-4,-17.8)]],X*80)
+    cut=prism([foot(s,d,-60) for s,d in [(-25,-5),(25.80,-5),(8.70,12.1),(-25,12.1)]],Z*63)
+    return one(core.common(limit.fuse(ramp.common(cut))).common(cap))
+
+def opening():
+    section=[(6.5,-3.65),(10.855,-8.9),(19.4,-8.9),(29.,.7),
+             (29.,1.25),(19.4,10.85),(10.855,10.85),(6.5,6.45)]
+    rim=poly([foot(-7.45,d,h) for d,h in section])
+    lip=rim.makeOffset2D(1.37,2)
+    lip.translate(-1.45*X)
+    return one(Part.makeLoft([lip,rim],True,True).fuse(Part.Face(rim).extrude(55*X)))
+
+def recesses():
+    tools=[]
+    r=M5_CLEARANCE/2
+    for h in POST_FIXINGS:
+        tools.extend([Part.makeCylinder(r,12,foot(0,-1,h),Y),
+                      Part.makeCone(r+.5,r-.05,.55,foot(0,-.12,h),Y),
+                      Part.makeCone(r-.02,r+.40,.42,foot(0,CLAMP-.32,h),Y),
+                      Part.makeCylinder(5.30,32,foot(0,CLAMP,h),Y),
+                      Part.makeCone(5.25,6.12,.87,foot(0,POST_FACE-.75,h),Y)])
+    return tools
+
+def tie_slot():
+    w=3.80
+    h=2.00
+    r=Part.makeBox(w,14,h,foot(13.95-.5*w,-2,-34.65-.5*h))
+    return r.makeFillet(.50,[e for e in r.Edges if e.BoundBox.YLength>13.9])
+
+def bracket():
+    core=angled_body()
+    pads=[Part.makeCone(3.48,2.12,STANDOFF+.16,cam(u,v,-STANDOFF-.16),N)
+          for u,v in PILOTS]
+    body=one(core.fuse(pads))
+    span=Part.makeBox(66,65,108,foot(-8.65,0,-54))
+    body=one(body.common(span))
+    tools=recesses()+[opening(),tie_slot()]
+    r=PILOT_DIAMETER*.5
+    for u,v in PILOTS:
+        tools.extend([Part.makeCylinder(r,PILOT_DEPTH+1,cam(u,v,-PILOT_DEPTH),N),
+                      Part.makeCone(r-.015,r+.46,.475,cam(u,v,-.32),N)])
+    return one(body.cut(tools))
+
+
+
+# The front face is the bed when slicing this part. Measurements are from the PCB back.
+BEZEL_TOP = PCB_THICKNESS + 14.04
+BEZEL_BOTTOM = BEZEL_TOP - 16.20
+BEZEL_SEAT = PCB_THICKNESS + .04
+SCREW_LAND = BEZEL_TOP - 4.0
+USB_WIDTH = 13.4
+LED_PITCH = 16.95
+
+def eight(w,cut,z):
+    return [V(x,y,z) for x,y in [(-w+cut,-w),(w-cut,-w),(w,-w+cut),(w,w-cut),
+                                (w-cut,w),(-w+cut,w),(-w,w-cut),(-w,-w+cut)]]
+
+def pill(x,r,z):
+    a,b,c,d=(V(x+i,j,z) for i,j in [(r,-6.),(r,6.),(-r,6.),(-r,-6.)])
+    return Part.Wire([Part.makeLine(a,b), Part.Arc(b,V(x,r+6.,z),c).toShape(),
+                      Part.makeLine(c,d), Part.Arc(d,V(x,-6.-r,z),a).toShape()])
+
+def step_box(x,y,z,dx,dy,h):
+    return Part.makeBox(dx,dy,h,V(x-dx/2,y-dy/2,z))
+
+def shell():
+    f=BEZEL_TOP
+    rear=BEZEL_BOTTOM
+    edges=[poly(eight(w,c,z)) for w,c,z in [(21.45,4.2,rear),(21.95,4.5,rear+.50),
+                                             (21.95,4.5,f-.58),(21.4,4.18,f)]]
+    block=Part.makeLoft(edges,True,True)
+    cavity=prism(eight(19.99,1.22,rear-3.),Z*(f-2.30-rear+3.))
+    skin=one(block.cut(cavity))
+    pads=[]
+    for x,y in PILOTS:
+        t=V(x,y,BEZEL_SEAT)
+        boss=Part.makeCone(2.16,3.56,4.30,t,Z)
+        boss=boss.fuse(Part.makeCylinder(3.56,f-2.-BEZEL_SEAT-4.3,t+Z*4.3,Z))
+        pads.append(boss)
+    return one(skin.fuse(pads))
+
+def bezel():
+    f=BEZEL_TOP
+    r=USB_WIDTH*.5
+    # Wider than the vendor case for the cable latch. The slot is open to the back.
+    slot=[(-r,-5),(r,-5),(r,7.50),(r-1.2,8.7),(-r+1.2,8.7),(-r,7.50)]
+    tools=[prism([V(x,-24,z) for x,z in slot],Y*7.5)]
+    tools.extend([Part.makeCylinder(10.15,24,V(0,0,-2),Z),
+                  Part.makeCone(10.10,11.06,.97,V(0,0,f-.84),Z)])
+    for x in (-LED_PITCH,LED_PITCH):
+        r=3.54
+        tools.extend([Part.Face(pill(x,r,-3)).extrude(Z*24),
+                      Part.makeLoft([pill(x,r-.05,f-.35),pill(x,r+.40,f+.1)],True,True)])
+    for x,y in PILOTS:
+        # Two 0.2 mm bridge layers form the underside of the recessed screw land.
+        p=V(x,y,SCREW_LAND)
+        r=2.38
+        bore=1.38
+        mouth=Part.makeCylinder(r,6,p,Z)
+        ledge=Part.makeCylinder(r,.32,p-.2*Z,Z).common(step_box(x,y,SCREW_LAND-.25,6,2*bore+.05,.45))
+        land=step_box(x,y,SCREW_LAND-.4,2*bore+.05,2*bore+.05,.32)
+        tools.extend([Part.makeCylinder(bore,19,V(x,y,-2),Z),mouth,ledge,land,
+                      Part.makeCone(r-.06,r+.63,.7,V(x,y,f-.56),Z)])
+    result=one(shell().cut(tools))
+    result.Placement=App.Placement(BOARD,App.Rotation(-U,UP,N,'ZXY')).multiply(result.Placement)
+    return result
+
+
+
+# Rear crossbar. Local Z points forward, local Y up.
+GUIDE_BASE = V(-275.,376.,-160.)
+GUIDE_M5 = 13.
+GUIDE_THICKNESS = 8.40
+GUIDE_FRAME = App.Placement(GUIDE_BASE,App.Rotation(X,90.))
+
+def cable_guide():
+    h=GUIDE_THICKNESS
+    left=-7.80
+    right=GUIDE_M5+7.80
+    side=8.40
+    corner=3.
+    outline=[(left,-side+corner),(left+corner,-side),
+             (right-corner,-side),(right,-side+corner),
+             (right,side-corner),(right-corner,side),
+             (left+corner,side),(left,side-corner)]
+    raw=prism([V(x,y,0) for x,y in outline],h*Z)
+    raw=raw.makeChamfer(.86,[e for e in raw.Edges if e.BoundBox.ZMin>h-.001])
+    raw=raw.makeChamfer(.32,[e for e in raw.Edges if e.BoundBox.ZMax<.001])
+    # Lay a 2.5 mm tie in the back before the guide goes on the beam.
+    strap=[]
+    for xc in (-4.38,4.38):
+        t=Part.makeBox(2.55,3.65,h+2,V(xc-1.275,-1.825,-1.))
+        strap.append(t.makeFillet(.55,[e for e in t.Edges if e.BoundBox.ZLength>h]))
+    strap.append(Part.makeBox(9.0,3.65,3.16,V(-4.5,-1.825,-.8)))
+    a=GUIDE_M5
+    r=M5_CLEARANCE/2.
+    tools=[Part.makeCylinder(r,14,V(a,0,-2),Z),
+           Part.makeCone(r+.43,r-.04,.47,V(a,0,-.06),Z),
+           Part.makeCylinder(5.30,10,V(a,0,CLAMP),Z),
+           Part.makeCone(5.25,6.00,.75,V(a,0,h-.65),Z),
+           Part.makeCylinder(2.38,28,V(0,-14.,9.05),Y)]
+    result=one(raw.cut(strap+tools))
+    rounds=[e for e in result.Edges if abs(e.CenterOfMass.x)<3.2 and
+            e.BoundBox.YLength>3.5 and abs(e.CenterOfMass.z-2.36)<.01]
+    if len(rounds)==2:
+        result=one(result.makeFillet(.86,rounds))
+    result.Placement=GUIDE_FRAME.multiply(result.Placement)
+    return result
+
+
+def show_nocturne():
+    parts = [
+        ('NocturneMount', 'R1 · front-left mount', bracket(), (0.96, 0.39, 0.12)),
+        ('NocturneCover', 'Nocturne · removable face cover', bezel(), (0.19, 0.23, 0.28)),
+        ('CableGuide', 'Nocturne · rear USB guide', cable_guide(), (0.96, 0.39, 0.12)),
+    ]
+    doc = App.newDocument('VT629NocturneParts')
+    doc.Label = 'VT629 · Nocturne print parts'
+    for name, title, shape, color in parts:
+        obj = doc.addObject('Part::Feature', name)
+        obj.Shape = shape
+        obj.Label = title
+        if App.GuiUp:
+            obj.ViewObject.ShapeColor = color
+            obj.ViewObject.Deviation = 0.12
+            obj.ViewObject.AngularDeflection = 6.0
+            obj.ViewObject.DisplayMode = 'Shaded'
+    doc.recompute()
+    if App.GuiUp:
+        import FreeCADGui as Gui
+        view = Gui.activeDocument().activeView()
+        direction = V(0.94, 1.4, -0.32)
+        view.setCameraOrientation(App.Rotation(Z.cross(direction), Z, direction, 'ZXY'))
+        view.fitAll()
+    return doc
+
+
+show_nocturne()
